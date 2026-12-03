@@ -1,0 +1,63 @@
+name: CivicCast Lite macOS package signing
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 65
+    steps:
+      - name: Checkout signing repo
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Checkout CivicCast Lite source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: scottconverse/civiccast-lite
+          ref: f4d94ea61f9ccf6670fe2f900b02b6303f862298
+          path: source
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Install Rust 1.100.0
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+          rustc --version
+      - name: Build unsigned package
+        env:
+          SOURCE_COMMIT: f4d94ea61f9ccf6670fe2f900b02b6303f862298
+          SOURCE_REF: refs/tags/v0.1.0.16
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git -C source fetch --depth=1 origin +refs/tags/v0.1.0.16:refs/tags/v0.1.0.16
+          test "$(git -C source rev-parse 'refs/tags/v0.1.0.16^{commit}')" = "$SOURCE_COMMIT"
+          umask 022
+          cd source
+          sh installer/macos/build-hosted.sh 0.1.0.16 "$RUNNER_TEMP/unsigned"
+          test -f "$RUNNER_TEMP/unsigned/CivicCast-Lite-0.1.0.16-arm64-f4d94ea61.pkg"
+      - name: Sign, notarize, and staple package
+        env:
+          UNSIGNED_PKG: ${{ runner.temp }}/unsigned/CivicCast-Lite-0.1.0.16-arm64-f4d94ea61.pkg
+          SIGNED_DIR: ${{ runner.temp }}/signed
+          SOURCE_DIR: source
+          MACOS_CERT_APP_P12_BASE64: ${{ secrets.MACOS_CERT_APP_P12_BASE64 }}
+          MACOS_CERT_INSTALLER_P12_BASE64: ${{ secrets.MACOS_CERT_INSTALLER_P12_BASE64 }}
+          MACOS_CERT_P12_PASSWORD: ${{ secrets.MACOS_CERT_P12_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: bash sign-macos.sh
+      - name: Upload signed package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: CivicCast-Lite-0.1.0.16-arm64-signed
+          path: |
+            ${{ runner.temp }}/signed/CivicCast-Lite-0.1.0.16-arm64-f4d94ea61.pkg
+            ${{ runner.temp }}/signed/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 60
