@@ -6,7 +6,7 @@ permissions:
 jobs:
   package:
     runs-on: macos-15
-    timeout-minutes: 65
+    timeout-minutes: 160
     steps:
       - name: Checkout signing repo
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

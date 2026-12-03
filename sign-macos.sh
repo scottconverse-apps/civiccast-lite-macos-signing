@@ -239,36 +239,24 @@ for lib in libcairo-gobject.2.dylib libgobject-2.0.0.dylib libharfbuzz-gobject.0
   verify_app_signature "$p"
 done
 
-NOTARY_JSON="$WORK_DIR/notary-submit.json"
-set +e
-xcrun notarytool submit "$SIGNED_PKG" --key "$API_KEY_P8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" --wait --timeout 30m --output-format json > "$NOTARY_JSON" 2> "$WORK_DIR/notary-submit.stderr"
-NOTARY_RC=$?
-set -e
-
-extract_json_string() {
-  local key="$1"
-  local file="$2"
-  grep -o '"'"$key"'"[[:space:]]*:[[:space:]]*"[^"]*"' "$file" | head -n 1 | cut -d'"' -f4
-}
-
-NOTARY_ID="$(extract_json_string id "$NOTARY_JSON" || true)"
-NOTARY_STATUS="$(extract_json_string status "$NOTARY_JSON" || true)"
-echo "Notarization ID: ${NOTARY_ID:-unknown}"
-echo "Notarization status: ${NOTARY_STATUS:-unknown}"
-
-if [ "$NOTARY_RC" -ne 0 ] || [ "$NOTARY_STATUS" != "Accepted" ]; then
-  if [ -n "$NOTARY_ID" ]; then
-    xcrun notarytool log "$NOTARY_ID" --key "$API_KEY_P8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" > "$WORK_DIR/notary-log.json" 2> "$WORK_DIR/notary-log.stderr" || true
-    if [ -s "$WORK_DIR/notary-log.json" ]; then
-      echo 'Notarization diagnostics:'
-      cat "$WORK_DIR/notary-log.json"
-    fi
-  fi
-  if [ -s "$WORK_DIR/notary-submit.stderr" ]; then
-    echo 'notarytool submit stderr:' >&2
-    cat "$WORK_DIR/notary-submit.stderr" >&2
-  fi
-  fail "notarization did not produce Accepted status"
+creds=(--key "$API_KEY_P8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID")
+submit_json=$(xcrun notarytool submit "$SIGNED_PKG" "${creds[@]}" --output-format json) || fail "notarytool submit failed"
+submission_id=$(printf '%s' "$submit_json" | jq -er '.id | select(test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))') || fail "invalid submission id"
+printf 'Submission ID: %s\n' "$submission_id"
+wait_rc=0
+wait_json=$(xcrun notarytool wait "$submission_id" "${creds[@]}" --timeout 120m --output-format json) || wait_rc=$?
+status=$(printf '%s' "${wait_json:-}" | jq -r '.status // empty' 2>/dev/null || true)
+if [ "$wait_rc" -ne 0 ] || [ -z "$status" ]; then
+  info_json=$(xcrun notarytool info "$submission_id" "${creds[@]}" --output-format json) || fail "notarytool info failed for submission $submission_id"
+  status=$(printf '%s' "$info_json" | jq -er '.status') || fail "missing status for submission $submission_id"
+fi
+if [ "$status" = "Accepted" ]; then
+  printf 'Notarization status: Accepted\n'
+elif [ "$status" = "Invalid" ] || [ "$status" = "Rejected" ]; then
+  xcrun notarytool log "$submission_id" "${creds[@]}"
+  fail "Notarization $status for submission $submission_id"
+else
+  fail "Notarization status $status for submission $submission_id"
 fi
 
 xcrun stapler staple "$SIGNED_PKG"
