@@ -22,13 +22,15 @@ check_provenance() {
 }
 
 is_macho_runtime() {
-  local p="$1" o
-  [ -n "$p" ] && [ -e "$p" ] || return 1
-  case "$p" in *.dSYM|*.dSYM/*) return 1;; esac
-  o=$(file -b "$p" 2>/dev/null) || return 1
-  case "$o" in *Mach-O*) ;; *) return 1;; esac
-  case "$o" in *archive*|*object*|*relocatable*|*dSYM*) return 1;; esac
-  return 0
+  local f="${1-}" magic
+  local LC_ALL=C; export LC_ALL
+  [ -n "$f" ] && [ -f "$f" ] || return 1
+  magic=$(/usr/bin/od -An -tx1 -N4 -v "$f" 2>/dev/null | /usr/bin/tr -d '[:space:]')
+  case "$magic" in
+    feedface|cefaedfe|feedfacf|cffaedfe|cafebabe|bebafeca|cafebabf|bfbafeca) ;;
+    *) return 1 ;;
+  esac
+  /usr/bin/otool -hv "$f" 2>/dev/null | /usr/bin/awk '$5 ~ /^(EXECUTE|DYLIB|BUNDLE)$/ { f=1 } END { exit f ? 0 : 1 }'
 }
 
 verify_package_info() {
@@ -212,6 +214,31 @@ if ! productsign --sign "$INSTALLER_IDENTITY" --keychain "$KEYCHAIN" "$UNSIGNED_
 fi
 [ -f "$SIGNED_PKG" ] || fail "signed package was not created"
 
+SIGNED_EXPANDED="$WORK_DIR/signed-expanded"
+pkgutil --expand-full "$SIGNED_PKG" "$SIGNED_EXPANDED"
+[ -f "$SIGNED_EXPANDED/PackageInfo" ] || fail "signed PackageInfo missing"
+grep -q 'identifier="'"$PKG_IDENTIFIER"'"' "$SIGNED_EXPANDED/PackageInfo" || fail "signed package identifier mismatch"
+grep -q 'version="'"$EXPECTED_VERSION"'"' "$SIGNED_EXPANDED/PackageInfo" || fail "signed package version mismatch"
+
+SIGNED_APP="$SIGNED_EXPANDED/Payload/Library/Application Support/CivicCast Lab/app"
+[ -x "$SIGNED_APP/bin/stationd" ] || fail "signed stationd missing"
+[ -x "$SIGNED_APP/bin/channel-worker" ] || fail "signed channel-worker missing"
+check_provenance "$SIGNED_APP/BUILD-PROVENANCE.txt"
+verify_app_signature "$SIGNED_APP/bin/stationd"
+verify_app_signature "$SIGNED_APP/bin/channel-worker"
+verify_app_signature "$SIGNED_APP/media/libexec/gstreamer-1.0/gst-plugin-scanner"
+SIGNED_PLUGIN_COUNT="$(find "$SIGNED_APP" -type f -print | grep -E 'gstreamer-1[.]0|libgst.*[.](so|dylib)$' | wc -l | tr -d ' ' || true)"
+[ "$SIGNED_PLUGIN_COUNT" -gt 0 ] || fail "signed package missing GStreamer plugins"
+SIGNED_DYLIB_COUNT="$(find "$SIGNED_APP" -type f -name '*.dylib' -print | wc -l | tr -d ' ')"
+[ "$SIGNED_DYLIB_COUNT" -gt 0 ] || fail "signed package missing dylibs"
+
+for lib in libcairo-gobject.2.dylib libgobject-2.0.0.dylib libharfbuzz-gobject.0.dylib; do
+  p="$SIGNED_APP/media/lib/$lib"
+  [ -f "$p" ] || fail "packaged library missing: $lib"
+  /usr/bin/codesign --verify --all-architectures --strict "$p" || fail "invalid packaged signature: $lib"
+  verify_app_signature "$p"
+done
+
 NOTARY_JSON="$WORK_DIR/notary-submit.json"
 set +e
 xcrun notarytool submit "$SIGNED_PKG" --key "$API_KEY_P8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" --wait --timeout 30m --output-format json > "$NOTARY_JSON" 2> "$WORK_DIR/notary-submit.stderr"
@@ -262,23 +289,5 @@ set -e
 printf '%s' "$SPCTL_OUTPUT" | grep -F -- "source=Notarized Developer ID" >/dev/null || fail "spctl source is not Notarized Developer ID"
 
 printf 'PKG_SIG_OUTPUT=%s\nSPCTL_OUTPUT=%s\nSIGNED_MACHO_COUNT=%s\n' "$PKG_SIG_OUTPUT" "$SPCTL_OUTPUT" "$SIGNED_MACHO_COUNT"
-
-SIGNED_EXPANDED="$WORK_DIR/signed-expanded"
-pkgutil --expand-full "$SIGNED_PKG" "$SIGNED_EXPANDED"
-[ -f "$SIGNED_EXPANDED/PackageInfo" ] || fail "signed PackageInfo missing"
-grep -q 'identifier="'"$PKG_IDENTIFIER"'"' "$SIGNED_EXPANDED/PackageInfo" || fail "signed package identifier mismatch"
-grep -q 'version="'"$EXPECTED_VERSION"'"' "$SIGNED_EXPANDED/PackageInfo" || fail "signed package version mismatch"
-
-SIGNED_APP="$SIGNED_EXPANDED/Payload/Library/Application Support/CivicCast Lab/app"
-[ -x "$SIGNED_APP/bin/stationd" ] || fail "signed stationd missing"
-[ -x "$SIGNED_APP/bin/channel-worker" ] || fail "signed channel-worker missing"
-check_provenance "$SIGNED_APP/BUILD-PROVENANCE.txt"
-verify_app_signature "$SIGNED_APP/bin/stationd"
-verify_app_signature "$SIGNED_APP/bin/channel-worker"
-verify_app_signature "$SIGNED_APP/media/libexec/gstreamer-1.0/gst-plugin-scanner"
-SIGNED_PLUGIN_COUNT="$(find "$SIGNED_APP" -type f -print | grep -E 'gstreamer-1[.]0|libgst.*[.](so|dylib)$' | wc -l | tr -d ' ' || true)"
-[ "$SIGNED_PLUGIN_COUNT" -gt 0 ] || fail "signed package missing GStreamer plugins"
-SIGNED_DYLIB_COUNT="$(find "$SIGNED_APP" -type f -name '*.dylib' -print | wc -l | tr -d ' ')"
-[ "$SIGNED_DYLIB_COUNT" -gt 0 ] || fail "signed package missing dylibs"
 
 ( cd "$SIGNED_DIR" && shasum -a 256 "$EXPECTED_PKG_BASENAME" ) | tee "$SIGNED_DIR/SHA256SUMS.txt"
