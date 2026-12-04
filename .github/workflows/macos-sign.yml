@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: scottconverse/civiccast-lite
-          ref: f4d94ea61f9ccf6670fe2f900b02b6303f862298
+          ref: e05c804c6704fdd8b292a39523db71dbd66a5004
           path: source
           persist-credentials: false
           fetch-depth: 1
@@ -28,20 +28,18 @@ jobs:
           rustc --version
       - name: Build unsigned package
         env:
-          SOURCE_COMMIT: f4d94ea61f9ccf6670fe2f900b02b6303f862298
-          SOURCE_REF: refs/tags/v0.1.0.16
+          SOURCE_COMMIT: e05c804c6704fdd8b292a39523db71dbd66a5004
+          SOURCE_REF: refs/heads/main
         run: |
           set -euo pipefail
           test "$(git -C source rev-parse HEAD)" = "$SOURCE_COMMIT"
-          git -C source fetch --depth=1 origin +refs/tags/v0.1.0.16:refs/tags/v0.1.0.16
-          test "$(git -C source rev-parse 'refs/tags/v0.1.0.16^{commit}')" = "$SOURCE_COMMIT"
           umask 022
           cd source
-          sh installer/macos/build-hosted.sh 0.1.0.16 "$RUNNER_TEMP/unsigned"
-          test -f "$RUNNER_TEMP/unsigned/CivicCast-Lite-0.1.0.16-arm64-f4d94ea61.pkg"
+          sh installer/macos/build-hosted.sh 0.1.0.17 "$RUNNER_TEMP/unsigned"
+          test -f "$RUNNER_TEMP/unsigned/CivicCast-Lite-0.1.0.17-arm64-e05c804c6.pkg"
       - name: Sign, notarize, and staple package
         env:
-          UNSIGNED_PKG: ${{ runner.temp }}/unsigned/CivicCast-Lite-0.1.0.16-arm64-f4d94ea61.pkg
+          UNSIGNED_PKG: ${{ runner.temp }}/unsigned/CivicCast-Lite-0.1.0.17-arm64-e05c804c6.pkg
           SIGNED_DIR: ${{ runner.temp }}/signed
           SOURCE_DIR: source
           MACOS_CERT_APP_P12_BASE64: ${{ secrets.MACOS_CERT_APP_P12_BASE64 }}
@@ -55,9 +53,9 @@ jobs:
       - name: Upload signed package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: CivicCast-Lite-0.1.0.16-arm64-signed
+          name: CivicCast-Lite-0.1.0.17-arm64-signed
           path: |
-            ${{ runner.temp }}/signed/CivicCast-Lite-0.1.0.16-arm64-f4d94ea61.pkg
+            ${{ runner.temp }}/signed/CivicCast-Lite-0.1.0.17-arm64-e05c804c6.pkg
             ${{ runner.temp }}/signed/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 60
