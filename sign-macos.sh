@@ -2,16 +2,17 @@
 set -e -o pipefail
 export LC_ALL=C
 
-EXPECTED_COMMIT="f4d94ea61f9ccf6670fe2f900b02b6303f862298"
-EXPECTED_REF="refs/tags/v0.1.0.16"
-EXPECTED_VERSION="0.1.0.16"
-EXPECTED_PKG_BASENAME="CivicCast-Lite-0.1.0.16-arm64-f4d94ea61.pkg"
 PKG_IDENTIFIER="org.civiccast.lab.station"
 
 fail() {
   echo "ERROR: $*" >&2
   exit 1
 }
+
+[[ "${EXPECTED_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "invalid release version"
+[[ "${EXPECTED_COMMIT:-}" =~ ^[0-9a-f]{40}$ ]] || fail "invalid source commit"
+[ "${EXPECTED_REF:-}" = "refs/tags/v$EXPECTED_VERSION" ] || fail "invalid release ref"
+EXPECTED_PKG_BASENAME="CivicCast-Lite-$EXPECTED_VERSION-arm64-${EXPECTED_COMMIT:0:9}.pkg"
 
 check_provenance() {
   local f="${1:-$SOURCE_DIR/BUILD-PROVENANCE.txt}"
@@ -203,7 +204,7 @@ PLUGIN_COUNT="$(find "$APP_DIR" -type f -print | grep -E 'gstreamer-1[.]0|libgst
 DYLIB_COUNT="$(find "$APP_DIR" -type f -name '*.dylib' -print | wc -l | tr -d ' ')"
 [ "$DYLIB_COUNT" -gt 0 ] || fail "no packaged dylibs found"
 
-UNSIGNED_REPACKED="$WORK_DIR/CivicCast-Lite-0.1.0.16-arm64-f4d94ea61-repacked.pkg"
+UNSIGNED_REPACKED="$WORK_DIR/repacked.pkg"
 pkgbuild --root "$PAYLOAD_ROOT" --scripts "$PRESERVED_SCRIPTS" --ownership recommended --identifier "$PKG_IDENTIFIER" --version "$EXPECTED_VERSION" --install-location / "$UNSIGNED_REPACKED"
 
 rm -rf "$SIGNED_DIR"
