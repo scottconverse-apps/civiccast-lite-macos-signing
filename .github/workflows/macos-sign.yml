@@ -1,6 +1,11 @@
 name: CivicCast Lite macOS package signing
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: CivicCast Lite release tag
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -12,11 +17,19 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Validate release tag
+        id: release
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf 'ref=refs/tags/%s\nversion=%s\n' "$RELEASE_TAG" "${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
       - name: Checkout CivicCast Lite source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: scottconverse/civiccast-lite
-          ref: e05c804c6704fdd8b292a39523db71dbd66a5004
+          ref: ${{ steps.release.outputs.ref }}
           path: source
           persist-credentials: false
           fetch-depth: 1
@@ -27,19 +40,27 @@ jobs:
           rustup default 1.100.0
           rustc --version
       - name: Build unsigned package
+        id: build
         env:
-          SOURCE_COMMIT: e05c804c6704fdd8b292a39523db71dbd66a5004
-          SOURCE_REF: refs/heads/main
+          SOURCE_REF: ${{ steps.release.outputs.ref }}
+          PACKAGE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
+          SOURCE_COMMIT="$(git -C source rev-parse "${SOURCE_REF}^{commit}")"
+          export SOURCE_COMMIT
           test "$(git -C source rev-parse HEAD)" = "$SOURCE_COMMIT"
+          pkg="CivicCast-Lite-$PACKAGE_VERSION-arm64-${SOURCE_COMMIT:0:9}.pkg"
           umask 022
           cd source
-          sh installer/macos/build-hosted.sh 0.1.0.17 "$RUNNER_TEMP/unsigned"
-          test -f "$RUNNER_TEMP/unsigned/CivicCast-Lite-0.1.0.17-arm64-e05c804c6.pkg"
+          sh installer/macos/build-hosted.sh "$PACKAGE_VERSION" "$RUNNER_TEMP/unsigned"
+          test -f "$RUNNER_TEMP/unsigned/$pkg"
+          printf 'commit=%s\npackage=%s\n' "$SOURCE_COMMIT" "$pkg" >> "$GITHUB_OUTPUT"
       - name: Sign, notarize, and staple package
         env:
-          UNSIGNED_PKG: ${{ runner.temp }}/unsigned/CivicCast-Lite-0.1.0.17-arm64-e05c804c6.pkg
+          EXPECTED_VERSION: ${{ steps.release.outputs.version }}
+          EXPECTED_REF: ${{ steps.release.outputs.ref }}
+          EXPECTED_COMMIT: ${{ steps.build.outputs.commit }}
+          UNSIGNED_PKG: ${{ runner.temp }}/unsigned/${{ steps.build.outputs.package }}
           SIGNED_DIR: ${{ runner.temp }}/signed
           SOURCE_DIR: source
           MACOS_CERT_APP_P12_BASE64: ${{ secrets.MACOS_CERT_APP_P12_BASE64 }}
@@ -53,9 +74,9 @@ jobs:
       - name: Upload signed package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: CivicCast-Lite-0.1.0.17-arm64-signed
+          name: CivicCast-Lite-${{ steps.release.outputs.version }}-arm64-signed
           path: |
-            ${{ runner.temp }}/signed/CivicCast-Lite-0.1.0.17-arm64-e05c804c6.pkg
+            ${{ runner.temp }}/signed/${{ steps.build.outputs.package }}
             ${{ runner.temp }}/signed/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 60
